@@ -1,0 +1,15 @@
+# 构建产物
+dist/
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# 编辑器 / IDE
+.vs/
+.vscode/
+.idea/
+*.user
