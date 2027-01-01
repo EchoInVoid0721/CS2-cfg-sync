@@ -435,6 +435,29 @@ CloudCheck detect_steam_cloud(const fs::path& userdata_dir, const std::string& a
     CloudCheck result;
     const fs::path account_dir = userdata_dir / account_id;
 
+    // 逐游戏的云存档开关存在漫游配置 sharedconfig.vdf 里，优先以它为准：
+    // UserRoamingConfigStore/Software/Valve/Steam/apps/<appid>/cloudenabled
+    {
+        std::string text;
+        if (read_whole_file(account_dir / "7" / "remote" / "sharedconfig.vdf", text)) {
+            VdfNode root;
+            VdfParser parser(text);
+            if (parser.parse(root)) {
+                const VdfNode* app = vdf_path(&root, {"Software", "Valve", "Steam", "apps", config::kCs2AppId});
+                if (const VdfNode* flag = vdf_child(app, "cloudenabled")) {
+                    const bool off = flag->value == "0" || key_equals_ci(flag->value, "false");
+                    const bool on = flag->value == "1" || key_equals_ci(flag->value, "true");
+                    if (off || on) {
+                        result.state = off ? CloudState::Disabled : CloudState::Enabled;
+                        result.evidence = "sharedconfig.vdf: apps -> " + std::string(config::kCs2AppId) +
+                                          " -> cloudenabled = \"" + flag->value + "\"";
+                        return result;
+                    }
+                }
+            }
+        }
+    }
+
     std::string text;
     if (read_whole_file(account_dir / "config" / "localconfig.vdf", text)) {
         VdfNode root;
@@ -879,7 +902,7 @@ int main(int argc, char* argv[]) {
             const TimeoutAnswer answer = confirm_cloud_override(10);
             if (answer != TimeoutAnswer::Yes) {
                 std::cerr << (answer == TimeoutAnswer::Timeout
-                                  ? "[取消同步] 10 秒内无输入，已自动取消同步，未改动任何 cfg 文件。\n"
+                                  ? "[取消同步] 等待超时，已自动取消同步，未改动任何 cfg 文件。\n"
                                   : "[取消同步] 未输入 y，已取消同步，未改动任何 cfg 文件。\n");
                 wait_key_exit(interactive);
                 return 1;

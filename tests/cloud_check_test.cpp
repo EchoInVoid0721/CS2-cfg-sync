@@ -48,6 +48,15 @@ std::string localconfig_with_730(const std::string& app730_body) {
            "\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
 }
 
+std::string sharedconfig_with_730(const std::string& app730_body) {
+    return "\"UserRoamingConfigStore\"\n{\n"
+           "\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n"
+           "\t\t\t\t\"apps\"\n\t\t\t\t{\n"
+           "\t\t\t\t\t\"730\"\n\t\t\t\t\t{\n" + app730_body +
+           "\t\t\t\t\t}\n"
+           "\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
+}
+
 void check(const std::string& name, CloudState got, CloudState want) {
     const bool ok = got == want;
     if (!ok) ++g_failed;
@@ -105,6 +114,27 @@ int main() {
     // sibling app "7" must not be confused with "730"
     write_file(root / "108" / "config" / "localconfig.vdf", localconfig_with_730(""));
     check("sibling app ignored", detect_steam_cloud(root, "108").state, CloudState::Unknown);
+
+    // sharedconfig.vdf: apps -> 730 -> cloudenabled = "0" wins over stale last_sync_state
+    write_file(root / "109" / "config" / "localconfig.vdf",
+               localconfig_with_730("\t\t\t\t\t\t\"cloud\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"last_sync_state\"\t\t\"synchronized\"\n\t\t\t\t\t\t}\n"));
+    write_file(root / "109" / "7" / "remote" / "sharedconfig.vdf",
+               sharedconfig_with_730("\t\t\t\t\t\t\"cloudenabled\"\t\t\"0\"\n"));
+    const CloudCheck c109 = detect_steam_cloud(root, "109");
+    check("sharedconfig cloudenabled=0 overrides sync state", c109.state, CloudState::Disabled);
+    check_contains("evidence names cloudenabled", c109.evidence, "cloudenabled");
+
+    // sharedconfig.vdf: cloudenabled = "1"
+    write_file(root / "110" / "7" / "remote" / "sharedconfig.vdf",
+               sharedconfig_with_730("\t\t\t\t\t\t\"cloudenabled\"\t\t\"1\"\n"));
+    check("sharedconfig cloudenabled=1", detect_steam_cloud(root, "110").state, CloudState::Enabled);
+
+    // sharedconfig.vdf without a flag falls back to localconfig
+    write_file(root / "111" / "config" / "localconfig.vdf",
+               localconfig_with_730("\t\t\t\t\t\t\"cloud\"\n\t\t\t\t\t\t{\n\t\t\t\t\t\t\t\"last_sync_state\"\t\t\"synchronized\"\n\t\t\t\t\t\t}\n"));
+    write_file(root / "111" / "7" / "remote" / "sharedconfig.vdf",
+               sharedconfig_with_730("\t\t\t\t\t\t\"Playtime\"\t\t\"1\"\n"));
+    check("sharedconfig without flag falls back", detect_steam_cloud(root, "111").state, CloudState::Enabled);
 
     fs::remove_all(root, ec);
     std::cout << (g_failed == 0 ? "\nALL PASSED\n" : "\nFAILURES\n");
