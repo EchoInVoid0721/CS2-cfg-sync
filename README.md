@@ -1,6 +1,6 @@
 # CS2-cfg-sync
 
-Windows C++17 单文件工具，用于将 Steam 大号的 Counter-Strike 2 `cfg` 配置**单向同步**至小号，内置备份、失败回滚与 Steam 云存档只读检测。
+Windows C++17 单文件工具，用于将 Steam 大号的 Counter-Strike 2 配置（`730` 目录下的 `local`、`remote`、`remotecache.vdf`）**单向同步**至小号，内置备份、失败回滚与 Steam 云存档只读检测。
 
 \*\*说明\*\*：本项目部分代码与文档由 AI 辅助生成
 
@@ -8,13 +8,15 @@ Windows C++17 单文件工具，用于将 Steam 大号的 Counter-Strike 2 `cfg`
 
 * **多种账号 ID 解析**：支持 SteamID（`STEAM_0:1:...`）、SteamID3（`[U:1:...]`）、SteamID64、Profile 链接，以及通过 WinHTTP 在线解析自定义主页 URL（`steamcommunity.com/id/...`）。
 
+* **同步范围**：`<Steam>\userdata\<ID>\730` 下的 `local`（含 `cfg`）、`remote` 与 `remotecache.vdf`。
+
 * **双模式同步**：
 
-  * **严格镜像（默认）**：先将小号现有 `cfg` 改名移入备份目录（零拷贝），再复制源配置；若复制中途出错会自动回滚。
+  * **严格镜像（默认）**：先将小号现有 `730` 目录改名移入备份目录（零拷贝），再复制源数据；若复制中途出错会自动回滚。
 
-  * **合并模式（`--merge`）**：先复制备份小号 `cfg`，再覆盖同名文件，保留小号独有文件。
+  * **合并模式（`--merge`）**：先复制备份小号 `730` 目录，再覆盖同名文件，保留小号独有文件。
 
-* **Steam 云存档只读检测**：自动读取目标小号的 `localconfig.vdf` 与 `remotecache.vdf` 判断是否开启云同步，不修改任何 Steam 配置文件。检测到开启时需在 10 秒内输入 `y` 确认，否则自动取消。
+* **Steam 云存档只读检测**：自动读取目标小号的 `sharedconfig.vdf`（`apps/730/cloudenabled`）、`localconfig.vdf` 与 `remotecache.vdf` 判断是否开启云同步，不修改任何 Steam 配置文件。检测到开启时需在 10 秒内输入 `y` 确认，否则自动取消。
 
 * **默认大号持久化**：优先读写 `%LOCALAPPDATA%\CS2CfgSync\main_id`，失败时回退到程序同目录 `main_id`。
 
@@ -73,18 +75,18 @@ CS2CfgSync.exe --src 76561198000000000 --dst https://steamcommunity.com/id/examp
 
 ## 备份与回滚
 
-* 每次实际同步前，若目标小号已有 `cfg` 目录，会先备份到：
+* 每次实际同步前，若目标小号已有 `730` 目录，会先备份到：
 
   ```
-  <Steam>\userdata\<小号SteamID3>\730\local\cfg_backup_YYYYMMDD_HHMMSS
+  <Steam>\userdata\<小号SteamID3>\730_backup_YYYYMMDD_HHMMSS
   
   ```
 
-* **严格镜像模式**若在创建目标目录或复制过程中失败，工具会自动将备份目录还原回 `cfg`。
+* **严格镜像模式**若在创建目标目录或复制过程中失败，工具会自动将备份目录还原回 `730`。
 
 * **合并模式**若复制失败，可通过备份目录手动还原。
 
-* 确认同步后的配置无误，可自行删除 `cfg_backup_*` 目录。
+* 确认同步后的配置无误，可自行删除 `730_backup_*` 目录。
 
 ## Steam 云存档提示说明
 
@@ -94,7 +96,7 @@ CS2CfgSync.exe --src 76561198000000000 --dst https://steamcommunity.com/id/examp
 
 ## 常见问题
 
-* **提示找不到小号目录**：目标小号需先在本机登录 Steam 并启动过一次 CS2，才会生成 `userdata\<ID>\730\local` 目录。
+* **提示找不到小号目录**：目标小号需先在本机登录 Steam 并启动过一次 CS2，才会生成 `userdata\<ID>\730` 目录。
 
 * **无法移入备份 / 复制失败**：请确认 CS2 未在运行（文件未被占用），且目标文件不是只读状态。
 

@@ -35,6 +35,8 @@ namespace config {
     constexpr uint64_t kSteamId64Base = 76561197960265728ULL;
     constexpr uint64_t kMaxAccountId = 0xFFFFFFFFULL;
     constexpr std::string_view kCs2AppId = "730";
+    // 730 目录下参与同步的条目
+    constexpr std::string_view kSyncItems[] = {"local", "remote", "remotecache.vdf"};
     constexpr std::wstring_view kAppFolderName = L"CS2CfgSync";
     constexpr std::wstring_view kMainIdFileName = L"main_id";
 }
@@ -67,12 +69,12 @@ std::wstring timestamp_wstring() {
     return buf;
 }
 
-fs::path make_unique_backup_dir(const fs::path& dst_local) {
-    const std::wstring stamp = L"cfg_backup_" + timestamp_wstring();
-    fs::path p = dst_local / stamp;
+fs::path make_unique_backup_dir(const fs::path& account_dir) {
+    const std::wstring stamp = L"730_backup_" + timestamp_wstring();
+    fs::path p = account_dir / stamp;
     std::error_code ec;
     for (int n = 2; fs::exists(p, ec) && n < 100; ++n) {
-        p = dst_local / (stamp + L"_" + std::to_wstring(n));
+        p = account_dir / (stamp + L"_" + std::to_wstring(n));
     }
     return p;
 }
@@ -700,9 +702,9 @@ InputStatus read_line_safe(const std::string& prompt, std::string& out) {
 
 enum class PromptResult { Ok, Aborted };
 
-bool has_cs2_cfg(const fs::path& userdata_dir, const std::string& id3) {
+bool has_cs2_data(const fs::path& userdata_dir, const std::string& id3) {
     std::error_code ec;
-    return fs::is_directory(userdata_dir / id3 / config::kCs2AppId / "local" / "cfg", ec);
+    return fs::is_directory(userdata_dir / id3 / config::kCs2AppId, ec);
 }
 
 PromptResult prompt_main_id(const fs::path& userdata_dir, const std::string& saved_id, std::string& out_id) {
@@ -729,8 +731,8 @@ PromptResult prompt_main_id(const fs::path& userdata_dir, const std::string& sav
             std::cerr << "[错误] 无法识别该格式，请重新输入。\n\n";
             continue;
         }
-        if (!has_cs2_cfg(userdata_dir, parsed)) {
-            std::cerr << "[错误] 本地找不到该大号 (" << parsed << ") 的 CS2 配置目录，未采用。\n\n";
+        if (!has_cs2_data(userdata_dir, parsed)) {
+            std::cerr << "[错误] 本地找不到该大号 (" << parsed << ") 的 CS2 数据目录，未采用。\n\n";
             continue;
         }
 
@@ -807,6 +809,44 @@ bool count_regular_files(const fs::path& dir, size_t& count, std::error_code& ec
     return !ec;
 }
 
+// 730 目录下实际存在、需要同步的条目名
+std::vector<std::string> collect_sync_item_names(const fs::path& app_dir) {
+    std::vector<std::string> names;
+    for (std::string_view name : config::kSyncItems) {
+        std::error_code ec;
+        if (fs::exists(app_dir / name, ec)) names.emplace_back(name);
+    }
+    return names;
+}
+
+size_t count_files_of_items(const fs::path& app_dir, const std::vector<std::string>& names, std::error_code& ec) {
+    size_t total = 0;
+    for (const auto& name : names) {
+        const fs::path p = app_dir / name;
+        std::error_code item_ec;
+        if (fs::is_directory(p, item_ec)) {
+            size_t n = 0;
+            if (!count_regular_files(p, n, item_ec)) {
+                ec = item_ec;
+                return total;
+            }
+            total += n;
+        } else if (fs::is_regular_file(p, item_ec)) {
+            ++total;
+        }
+    }
+    return total;
+}
+
+std::string join_names(const std::vector<std::string>& names) {
+    std::string s;
+    for (const auto& n : names) {
+        if (!s.empty()) s += "、";
+        s += n;
+    }
+    return s.empty() ? "（无）" : s;
+}
+
 int main(int argc, char* argv[]) {
     std::ios::sync_with_stdio(false);  // 让 std::cin 自己缓冲，限时确认才能看到已读入的数据
     init_console_encoding();
@@ -846,9 +886,9 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    const fs::path src_cfg = userdata_dir / main_id / config::kCs2AppId / "local" / "cfg";
-    if (!fs::is_directory(src_cfg, ec)) {
-        std::cerr << "[错误] 源大号 (" << main_id << ") 配置目录不存在: " << display_path(src_cfg) << "\n";
+    const fs::path src_app = userdata_dir / main_id / config::kCs2AppId;
+    if (!fs::is_directory(src_app, ec)) {
+        std::cerr << "[错误] 源大号 (" << main_id << ") 的 CS2 目录不存在: " << display_path(src_app) << "\n";
         wait_key_exit(interactive);
         return 1;
     }
@@ -882,10 +922,11 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    const fs::path dst_local = userdata_dir / smurf_id / config::kCs2AppId / "local";
-    const fs::path dst_cfg = dst_local / "cfg";
-    if (!fs::is_directory(dst_local, ec)) {
-        std::cerr << "[错误] 本地找不到该小号目录，请先在本机登录并启动过一次 CS2。\n";
+    const fs::path dst_account_dir = userdata_dir / smurf_id;
+    const fs::path dst_app = dst_account_dir / config::kCs2AppId;
+    if (!fs::is_directory(dst_app, ec)) {
+        std::cerr << "[错误] 本地找不到该小号的 CS2 目录: " << display_path(dst_app)
+                  << "\n       请先在本机登录该小号并启动过一次 CS2。\n";
         wait_key_exit(interactive);
         return 1;
     }
@@ -902,8 +943,8 @@ int main(int argc, char* argv[]) {
             const TimeoutAnswer answer = confirm_cloud_override(10);
             if (answer != TimeoutAnswer::Yes) {
                 std::cerr << (answer == TimeoutAnswer::Timeout
-                                  ? "[取消同步] 等待超时，已自动取消同步，未改动任何 cfg 文件。\n"
-                                  : "[取消同步] 未输入 y，已取消同步，未改动任何 cfg 文件。\n");
+                                  ? "[取消同步] 等待超时，已自动取消同步，未改动任何文件。\n"
+                                  : "[取消同步] 未输入 y，已取消同步，未改动任何文件。\n");
                 wait_key_exit(interactive);
                 return 1;
             }
@@ -916,29 +957,48 @@ int main(int argc, char* argv[]) {
     }
 
     // 3. 预览
-    size_t src_files = 0, dst_files = 0;
-    if (!count_regular_files(src_cfg, src_files, ec)) {
-        std::cerr << "[错误] 统计源配置目录失败: " << ec.message() << "\n";
-        wait_key_exit(interactive);
-        return 1;
-    }
-    const bool dst_cfg_exists = fs::is_directory(dst_cfg, ec);
-    if (dst_cfg_exists && !count_regular_files(dst_cfg, dst_files, ec)) {
-        std::cerr << "[错误] 统计目标配置目录失败: " << ec.message() << "\n";
+    const std::vector<std::string> sync_items = collect_sync_item_names(src_app);
+    if (sync_items.empty()) {
+        std::cerr << "[错误] 源大号 (" << main_id << ") 的 730 目录下没有可同步的内容"
+                  << "（local / remote / remotecache.vdf）。\n";
         wait_key_exit(interactive);
         return 1;
     }
 
-    const fs::path backup_dir = dst_cfg_exists ? make_unique_backup_dir(dst_local) : fs::path();
+    std::error_code count_ec;
+    const size_t src_files = count_files_of_items(src_app, sync_items, count_ec);
+    if (count_ec) {
+        std::cerr << "[错误] 统计源目录失败: " << count_ec.message() << "\n";
+        wait_key_exit(interactive);
+        return 1;
+    }
 
+    const bool dst_app_exists = fs::is_directory(dst_app, ec);
+    size_t dst_files = 0;
+    if (dst_app_exists) {
+        std::vector<std::string> dst_items;
+        for (const auto& name : sync_items) {
+            if (fs::exists(dst_app / name, ec)) dst_items.push_back(name);
+        }
+        dst_files = count_files_of_items(dst_app, dst_items, count_ec);
+        if (count_ec) {
+            std::cerr << "[错误] 统计目标目录失败: " << count_ec.message() << "\n";
+            wait_key_exit(interactive);
+            return 1;
+        }
+    }
+
+    const fs::path backup_dir = dst_app_exists ? make_unique_backup_dir(dst_account_dir) : fs::path();
+
+    std::cout << "[范围] 730 目录下的: " << join_names(sync_items) << "\n";
     std::cout << "[预览] 源 " << src_files << " 个文件 → 小号现有 " << dst_files << " 个文件\n";
-    if (dst_cfg_exists) {
-        std::cout << "[备份] 小号现有配置将备份到: " << display_path(backup_dir) << "\n";
+    if (dst_app_exists) {
+        std::cout << "[备份] 小号现有 730 目录将备份到: " << display_path(backup_dir) << "\n";
     }
     if (opt.merge) {
         std::cout << "[模式] 合并：只覆盖同名文件，小号独有的文件保留\n";
     } else {
-        std::cout << "[模式] 严格镜像：小号 cfg 目录会被整体替换（旧文件进入备份）\n";
+        std::cout << "[模式] 严格镜像：小号 730 目录会被整体替换（旧目录进入备份）\n";
     }
 
     if (opt.dry_run) {
@@ -958,20 +1018,20 @@ int main(int argc, char* argv[]) {
         std::cout << "\n";
     }
 
-    // 4. 备份现有配置：镜像模式用改名（零拷贝），合并模式用复制
+    // 4. 备份现有数据：镜像模式用改名（零拷贝），合并模式用复制
     bool dst_moved_to_backup = false;
-    if (dst_cfg_exists) {
+    if (dst_app_exists) {
         if (opt.merge) {
-            fs::copy(dst_cfg, backup_dir, fs::copy_options::recursive, ec);
+            fs::copy(dst_app, backup_dir, fs::copy_options::recursive, ec);
             if (ec) {
-                std::cerr << "[失败] 备份小号旧配置失败: " << ec.message() << "\n已中止，未修改任何文件。\n";
+                std::cerr << "[失败] 备份小号旧数据失败: " << ec.message() << "\n已中止，未修改任何文件。\n";
                 wait_key_exit(interactive);
                 return 1;
             }
         } else {
-            fs::rename(dst_cfg, backup_dir, ec);
+            fs::rename(dst_app, backup_dir, ec);
             if (ec) {
-                std::cerr << "[失败] 无法把旧配置移入备份（可能正被游戏占用）: " << ec.message() << "\n已中止，未修改任何文件。\n";
+                std::cerr << "[失败] 无法把旧数据移入备份（可能正被游戏占用。若游戏未运行，请尝试使用管理员权限运行本程序）: " << ec.message() << "\n已中止，未修改任何文件。\n";
                 wait_key_exit(interactive);
                 return 1;
             }
@@ -983,21 +1043,21 @@ int main(int argc, char* argv[]) {
     auto restore_backup = [&]() {
         if (!dst_moved_to_backup) return;
         std::error_code rollback_ec;
-        fs::remove_all(dst_cfg, rollback_ec);
+        fs::remove_all(dst_app, rollback_ec);
         rollback_ec.clear();
-        fs::rename(backup_dir, dst_cfg, rollback_ec);
+        fs::rename(backup_dir, dst_app, rollback_ec);
         if (!rollback_ec) {
-            std::cerr << "[已回滚] 小号配置已还原为同步前的状态。\n";
+            std::cerr << "[已回滚] 小号 730 目录已还原为同步前的状态。\n";
         } else {
             std::cerr << "[警告] 自动回滚失败: " << rollback_ec.message()
-                      << "\n        旧配置仍在: " << display_path(backup_dir)
+                      << "\n        旧数据仍在: " << display_path(backup_dir)
                       << "\n        请手动复制回来。\n";
         }
     };
 
     std::error_code mkdir_ec;
-    fs::create_directories(dst_cfg, mkdir_ec);
-    if (mkdir_ec || !fs::is_directory(dst_cfg, ec)) {
+    fs::create_directories(dst_app, mkdir_ec);
+    if (mkdir_ec || !fs::is_directory(dst_app, ec)) {
         std::cerr << "[失败] 无法创建目标目录: " << (mkdir_ec ? mkdir_ec.message() : "未知目录错误") << "\n";
         restore_backup();
         wait_key_exit(interactive);
@@ -1005,12 +1065,16 @@ int main(int argc, char* argv[]) {
     }
 
     std::error_code copy_ec;
-    fs::copy(src_cfg, dst_cfg, fs::copy_options::recursive | fs::copy_options::overwrite_existing, copy_ec);
+    for (const auto& name : sync_items) {
+        fs::copy(src_app / name, dst_app / name,
+                 fs::copy_options::recursive | fs::copy_options::overwrite_existing, copy_ec);
+        if (copy_ec) break;
+    }
     if (copy_ec) {
         std::cerr << "[失败] 复制过程中出错: " << copy_ec.message() << "\n";
         if (dst_moved_to_backup) {
             restore_backup();
-        } else if (dst_cfg_exists) {
+        } else if (dst_app_exists) {
             std::cerr << "[提示] 部分文件可能已被覆盖，同步前的备份在: " << display_path(backup_dir) << "\n";
         }
         wait_key_exit(interactive);
@@ -1018,9 +1082,9 @@ int main(int argc, char* argv[]) {
     }
 
     std::cout << "[完成] 已将大号 (" << main_id << ") 的 " << src_files
-              << " 个配置文件单向同步至小号 (" << smurf_id << ")！\n";
+              << " 个文件（" << join_names(sync_items) << "）单向同步至小号 (" << smurf_id << ")！\n";
     if (!backup_dir.empty()) {
-        std::cout << "[备份] 同步前的小号配置保留在: " << display_path(backup_dir)
+        std::cout << "[备份] 同步前的小号 730 目录保留在: " << display_path(backup_dir)
                   << "（确认无误后可自行删除）\n";
     }
     wait_key_exit(interactive);
